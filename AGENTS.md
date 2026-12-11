@@ -1,4 +1,4 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+This is an Expo/React Native mobile application: **Prompter**. Read `docs/PRODUCT.md` first: what the app is for, the Prompter / Prompter Dev branches, design rules and decisions already made. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
 ## Expo has changed — do not trust your training data
 
