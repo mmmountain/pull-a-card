@@ -610,7 +610,7 @@ export const DECK_LIBRARY = [
 //   Morning pages | 1/day | mind | from 5am | until 11am | v: three pages; no rereading | note: longhand
 // Targets: "2/week", "3 a day", "daily", "weekly", "monthly". Suits: body, home, mind, work (or ● ■ ▲ ◆).
 // Amounts: numbers with commas. "beef 3" or "b3". "v:" variations split by ";". "note:" a note.
-// Lines starting with "#" or "//" are skipped, and so are list bullets and numbering ("- ", "1. ").
+// Lines starting with "#", "//" or "```" are skipped, and so are list bullets and numbering ("- ", "1. ").
 const SUIT_WORDS = { body: "body", home: "home", mind: "mind", work: "work", "●": "body", "■": "home", "▲": "mind", "◆": "work" };
 const PER_WORDS = { d: "day", day: "day", days: "day", daily: "day", w: "week", wk: "week", week: "week", weeks: "week", weekly: "week", m: "month", mo: "month", month: "month", months: "month", monthly: "month" };
 function readClock(t) {
@@ -626,7 +626,7 @@ export function parseCardList(text, defaults = {}) {
   const out = [], bad = [];
   String(text || "").split(/\r?\n/).forEach((raw, i) => {
     let line = raw.replace(/\t/g, " | ").trim();
-    if (!line || /^(#|\/\/)/.test(line)) return;
+    if (!line || /^(#|\/\/|```)/.test(line)) return;
     line = line.replace(/^([-*•]|\d+[.)])\s+/, "");
     const [name0, ...parts] = line.split("|").map((x) => x.trim());
     const name = (defaults.prefix ? defaults.prefix.trim() + " " : "") + name0 + (defaults.suffix ? " " + defaults.suffix.trim() : "");
@@ -659,22 +659,64 @@ export function seriesLines(template, fills) {
   if (!t || !list.length) return "";
   return list.map((f) => (/___|\{\}/.test(t) ? t.replace(/___|\{\}/, f) : t + " " + f)).join("\n");
 }
-/** Instructions to paste into any AI chat so its answer drops straight into "Paste cards". */
+/** Instructions to paste into any AI chat so its answer drops straight into "Paste a list". */
 export function aiDeckPrompt(topic = "") {
-  return `Make a deck of prompt cards for my habit app${topic ? " about: " + topic : ""}.
+  return `You're writing cards for Prompter, a phone app that deals one short prompt at a time as a card. I swipe each card to answer it (done, not now, later). A deck is a themed set of cards, like "Self-care" or "House clean". The app spreads each card's deals across the day or week to hit its target, so cards should be things I can actually do when they show up.
 
-Reply with ONLY the cards, one per line, no intro, no numbering, no blank lines. Format:
+## PURPOSE (fill this in)
+- Make: a whole deck
+- About: ${topic || "[the goal or theme, e.g. \"getting back into guitar\"]"}
+- Who it's for / context: [e.g. "me, working from home, 20 min free most evenings"]
+- How many cards: 15–30
+- Anything to avoid: [optional]
+
+## OUTPUT FORMAT (follow exactly)
+Reply with ONLY the lines below, in one plain-text code block. No intro, no explanation after.
+
+First line, a comment with the deck's name and one emoji (the app skips lines starting with #; I type these in myself):
+# Deck: <Name> <emoji>
+
+Then one card per line:
 Card name | target | suit | options
 
-- Card name: short, starts with a verb when it's a task (e.g. "Wipe the mirror").
-- target: how often, like 1/day, 3/week, 2/month.
-- suit: one of body, home, mind, work.
-- options (only if useful, separated by |): beef 1-7 (how big a job), from 7am / until 11am (time window), v: variation one; variation two, note: a short tip.
+Rules:
+1. Card name: the words on the card. Short (2–6 words, max ~40 characters), sentence case, no full stop. Start with a verb when it's a task. Never put a "|" in it, and don't start it with "#", "-" or a number followed by "." or ")".
+2. target: how often it should come up. Write it as N/day, N/week or N/month (e.g. 1/day, 3/week, 2/month). No hourly targets.
+3. suit: exactly one of body, home, mind, work. Always include it.
+   - body: movement, food, water, sleep, health
+   - home: chores, errands, the house, cooking
+   - mind: rest, reflection, creativity, learning, people
+   - work: job tasks, admin, planning, tracking, check-ins
+   (A themed deck may give the four suits its own meanings; if so, say how in the comment line.)
+4. options: add only when they help, each after its own "|", in any order:
+   - beef N: how big a job it is, 1 (tiny) to 7 (huge). Shows as a big number on the card. Leave it off for small things.
+   - imm N: how pushy the reminder is, 1 to 5. Default is 3. Use 4 or 5 only for things that must not be missed (they ring louder and show on the lock screen). Most cards should be 1–3.
+   - from 7am / until 11am: only deal it inside this window (17:00 style times work too).
+   - v: variation one; variation two; variation three
+     Different ways to do the same card. One is picked at random and shown under the name. Split with ";". Keep each short.
+   - note: one short tip. Plain text, no "|".
+   - Amounts (counted things only): give the unit as the card name with no number, e.g. "squats", and list 2+ numbers like 5,10,20. Each deal picks one ("10 squats"). The target is then the TOTAL units, e.g. squats | 50/day | body | 5,10,20. To put the number mid-sentence use #: "Drink # glasses".
 
-Example lines:
-Wipe the mirror | 2/week | home
-Morning pages | 1/day | mind | from 5am | until 11am | beef 3
-Play a ii-V-I in a new key | 1/day | mind | v: start on the 5th; only use triads
+## WRITING GUIDANCE
+- One concrete action per card, small enough to start right away. "Wipe the mirror", not "Clean the bathroom".
+- Say the size when it helps: "Walk outside 20 min", "Journal one page", "Squat 5×5".
+- Plain, friendly words. No hype, no exclamation marks, no emoji in card names.
+- Keep the pace gentle. Add up the targets: a whole deck should come to roughly 3–8 deals a day, not 20. Weekly is fine for most chores; daily only for real daily habits.
+- No two cards that mean the same thing.
+- Use variations instead of near-duplicate cards ("Stretch" with v: neck and shoulders; hips and hamstrings).
+- For a quick-play or checklist deck (work through it in one go), list cards in the order they'd be done and give them all 1/week.
 
-Give me 20 to 40 cards.`;
+## EXAMPLE (a small deck)
+# Deck: Kitchen reset 🧽
+Clear the counters | 3/week | home
+Load the dishwasher | 1/day | home | from 6pm
+Wipe the stovetop | 2/week | home
+Toss old food from the fridge | 1/week | home | beef 2
+Scrub the sink | 1/week | home | v: with baking soda; just hot water and soap
+Take out the trash | 2/week | home | note: check recycling too
+Drink # glasses of water | 8/day | body | 1,2
+Plan three dinners | 1/week | work | beef 2
+
+A single card is the same format, on one line:
+Morning pages | 1/day | mind | from 5am | until 11am | beef 3 | v: three pages, longhand; whatever's on your mind`;
 }
