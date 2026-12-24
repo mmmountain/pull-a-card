@@ -1820,7 +1820,7 @@ function BulkAdd({ mode, deck, onClose, onSave }) {
       <SafeAreaView style={st.screen} edges={["top", "bottom", "left", "right"]}>
         <View style={[st.row, { padding: 12, justifyContent: "space-between" }]}>
           <Btn label="Cancel" onPress={onClose} />
-          <Text style={st.h3} numberOfLines={1}>Add to {deck.name}</Text>
+          <Text style={[st.h3, { flex: 1, textAlign: "center" }]} numberOfLines={1}>Add to {deck.name}</Text>
           <Btn primary disabled={!res.cards.length} label={"Add " + res.cards.length} onPress={() => onSave(res.cards)} />
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
