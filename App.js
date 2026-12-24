@@ -64,13 +64,15 @@ function useRooms(rooms) {
 
 /* ---------------- app ---------------- */
 // Pull new versions published from GitHub. Runs at launch and whenever the app comes back to the front.
+// Never in the middle of quick play: applying one restarts the app. It waits until quick play is closed.
+let updatesOnHold = false;
 async function applyUpdate() {
-  if (__DEV__ || !Updates.isEnabled) return;
+  if (__DEV__ || !Updates.isEnabled || updatesOnHold) return;
   try {
     const check = await Updates.checkForUpdateAsync();
     if (!check.isAvailable) return;
     const got = await Updates.fetchUpdateAsync();
-    if (got.isNew) await Updates.reloadAsync();
+    if (got.isNew && !updatesOnHold) await Updates.reloadAsync();
   } catch {}
 }
 
@@ -232,7 +234,7 @@ function Game({ profile, setProfile }) {
   const [drawer, setDrawer] = useState(false);
   const [editReq, setEditReq] = useState(null);     // card id to open in My decks
   const [qpDecks, setQpDecks] = useState(null);     // decks picked for quick play
-  const [qpRun, setQpRun] = useState(null);         // a running quick play session
+  const [qpRun, setQpRun] = useQuickRun();          // a running quick play session
   const [waiting, setWaiting] = useState([]);       // cards piled up (catch-up)
   const [focusOn, setFocusOn] = useState(false);
   useEffect(() => { AsyncStorage.getItem(FOCUS_KEY).then((v) => setFocusOn(v === "1")).catch(() => {}); }, []);
@@ -2230,6 +2232,35 @@ const QP_PROFILES = [
   ["flip", "Flip through", "Swipe at your own pace.", { auto: false, interval: 0, idle: 0, order: "random" }],
 ];
 const QP_SCORE_KEY = "pac.qpScore.v1";
+const QP_RUN_KEY = "pac.qpRun.v1";
+const QP_RESUME_MS = 30 * 60e3;
+/** The running session. If the app restarts mid-session (Android closed it behind an alarm), it opens where you were. */
+function useQuickRun() {
+  const [run, setRun0] = useState(null);
+  const save = (cfg) => AsyncStorage.setItem(QP_RUN_KEY, JSON.stringify({ cfg, at: Date.now() })).catch(() => {});
+  const setRun = (cfg) => {
+    updatesOnHold = !!cfg;
+    setRun0(cfg);
+    if (cfg) save(cfg);
+    else { AsyncStorage.removeItem(QP_RUN_KEY).catch(() => {}); applyUpdate(); }
+  };
+  useEffect(() => {
+    AsyncStorage.getItem(QP_RUN_KEY).then((v) => {
+      const last = JSON.parse(v || "null");
+      if (!last?.cfg || Date.now() - last.at > QP_RESUME_MS) return;
+      updatesOnHold = true;
+      setRun0((now) => now || { ...last.cfg, fresh: false });
+    }).catch(() => {});
+    return () => { updatesOnHold = false; };
+  }, []);
+  // Leaving the app restarts the clock, so a long session still resumes.
+  useEffect(() => {
+    if (!run) return;
+    const sub = AppState.addEventListener("change", (s) => { if (s !== "active") save(run); });
+    return () => sub.remove();
+  }, [run]);
+  return [run, setRun];
+}
 const qpKey = (deckIds) => "pac.qp." + [...deckIds].sort().join(",");
 const fmtClock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
 
