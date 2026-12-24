@@ -761,6 +761,11 @@ export function parseCardList(text, defaults = {}) {
   });
   return { cards: out, bad };
 }
+/** Pasted cards keep the order they were pasted in, after any ordered cards the deck already has. */
+export function inPastedOrder(list, deckCards = []) {
+  const last = Math.max(0, ...deckCards.map((c) => c.order || 0));
+  return list.map((c, i) => ({ ...c, order: last + 1 + i }));
+}
 /** "Play ___ in open D" × ["I–IV–V", "ii–V–I"] → one line per fill. "___" or "{}" marks the blank. */
 export function seriesLines(template, fills) {
   const t = String(template || "").trim();
