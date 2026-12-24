@@ -12,6 +12,7 @@ import * as S from "./src/store";
 import * as N from "./src/notify";
 import * as M from "./src/multi";
 import * as A from "./src/alarm";
+import { makeMoveCode, useMoveCode as applyMoveCode } from "./src/move";
 import * as CU from "./src/catchup";
 import Constants from "expo-constants";
 import AeroFocus from "./src/focus/Aero";
@@ -20,7 +21,7 @@ import { ORIGINAL, PINK_LEMONADE, randomTheme } from "./src/theme";
 import { bufferBlock, bufferMessage, BUFFER_STEPS, swipeIntent, swipeLabel, hmDate, toHM } from "./src/model";
 import { periodStart, myChaos, myDeck, stackPlays, lastMove, drawable, activeLocks, canPlay, lockMessage, quotaLabel, PERIODS, PERIOD_NAMES, effectiveQuota, amountLabel } from "./src/model";
 import { SUIT, SUITS, ago, cardLine, fmtTime, heat, newId, parseLater } from "./src/model";
-import { DECK_LIBRARY, deckOf, everydayId, myDecks, deckEmoji, cardEmojis, coverage, filterLive, filtersFor, parseCardList, seriesLines, aiDeckPrompt, intervalHours, dealFrom } from "./src/model";
+import { DECK_LIBRARY, deckOf, everydayId, myDecks, deckEmoji, cardEmojis, coverage, filterLive, filtersFor, parseCardList, inPastedOrder, seriesLines, aiDeckPrompt, intervalHours, dealFrom } from "./src/model";
 import { DAYNAME, fmtMin, perLabel, layoutMap, SUIT_NAMES, MAP_LIBRARY, PER_NAMES, amountText, canPlayAt, describeAccepts, fitsSpots, jitter, live, parseWhen, shapeEdges, shortWhen, spotPos, spotState } from "./src/maps";
 
 // Live color palette. applyTheme() swaps it in place and redraws the app.
@@ -63,13 +64,15 @@ function useRooms(rooms) {
 
 /* ---------------- app ---------------- */
 // Pull new versions published from GitHub. Runs at launch and whenever the app comes back to the front.
+// Never in the middle of quick play: applying one restarts the app. It waits until quick play is closed.
+let updatesOnHold = false;
 async function applyUpdate() {
-  if (__DEV__ || !Updates.isEnabled) return;
+  if (__DEV__ || !Updates.isEnabled || updatesOnHold) return;
   try {
     const check = await Updates.checkForUpdateAsync();
     if (!check.isAvailable) return;
     const got = await Updates.fetchUpdateAsync();
-    if (got.isNew) await Updates.reloadAsync();
+    if (got.isNew && !updatesOnHold) await Updates.reloadAsync();
   } catch {}
 }
 
@@ -97,7 +100,7 @@ function Root() {
   if (profile === undefined) return <Centered><ActivityIndicator color={C.accent} /></Centered>;
   if (!S.configured) return <Centered><Text style={st.h2}>Almost there</Text><Text style={st.note}>This build is missing its Supabase settings (src/config.js).</Text></Centered>;
   if (!profile?.room) return <Join onDone={setProfile} initial={profile} />;
-  return <Game profile={profile} setProfile={setProfile} />;
+  return <Game key={profile.me.id} profile={profile} setProfile={setProfile} />;
 }
 
 function Centered({ children }) {
@@ -110,6 +113,7 @@ function Join({ onDone, initial }) {
   const [room, setRoom] = useState(initial?.room || "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [moving, setMoving] = useState(false);
   const go = async () => {
     const r = room.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
     if (!name.trim() || r.length < 3) { setErr("Enter your name and a table name of at least 3 letters."); return; }
@@ -134,8 +138,74 @@ function Join({ onDone, initial }) {
         <Field label="Table name" value={room} onChangeText={setRoom} placeholder="scott-and-sam" autoCapitalize="none" />
         {!!err && <Text style={[st.note, { color: C.hot }]}>{err}</Text>}
         <Btn primary label={busy ? "Joining…" : "Sit down"} onPress={go} disabled={busy} />
+        {moving ? <MoveIn onDone={onDone} current={initial?.me ? initial : null} /> : (
+          <Pressable onPress={() => setMoving(true)} hitSlop={10} accessibilityRole="button">
+            <Text style={[st.note, { textAlign: "center", textDecorationLine: "underline" }]}>I'm moving from my old phone</Text>
+          </Pressable>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+/* ---------------- moving to a new phone ---------------- */
+/** New phone: type the code, become the old phone's account. `current` is this phone's account, if it has one. */
+function MoveIn({ current, onDone }) {
+  const [code, setCode] = useState("");
+  const [arm, setArm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const go = async () => {
+    if (current && !arm) { setArm(true); return; }
+    setBusy(true); setErr("");
+    try {
+      const p = await applyMoveCode(code, current);
+      await N.cancelKind("deal").catch(() => {});
+      onDone(p);
+    } catch (e) { setErr(e.message || String(e)); setArm(false); setBusy(false); }
+  };
+  return (
+    <>
+      <Field label="Code from your old phone" value={code} onChangeText={(v) => { setCode(v); setArm(false); }} placeholder="MJK2-A8X0-Q1Z9-RT" autoCapitalize="characters" autoCorrect={false} />
+      {!!err && <Text style={[st.note, { color: C.hot, textAlign: "left" }]}>{err}</Text>}
+      {arm && <Text style={[st.note, { textAlign: "left" }]}>This phone switches to your old account. Decks you added here come along. Changes to Everyday and cards in your hand here don't.</Text>}
+      <Btn primary disabled={busy || !code.trim()} label={busy ? "Moving…" : arm ? "Tap again to switch" : "Bring my account here"} onPress={go} />
+    </>
+  );
+}
+/** Me → both halves of a move. */
+function MovePanel({ profile, onMoved }) {
+  const [code, setCode] = useState("");
+  const [entering, setEntering] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const show = async () => {
+    setBusy(true); setErr("");
+    try { setCode(await makeMoveCode(profile)); } catch (e) { setErr("Couldn't connect: " + (e.message || e)); }
+    setBusy(false);
+  };
+  return (
+    <View style={st.panel}>
+      <Text style={st.label}>MOVE TO A NEW PHONE</Text>
+      {code ? (
+        <>
+          <Text style={[st.h2, { textAlign: "center" }]} selectable>{code}</Text>
+          <Text style={[st.note, { textAlign: "left" }]}>Type this on your new phone. It works once. Keep it to yourself: it opens your account.</Text>
+          <Btn label="Send it to myself…" onPress={() => Share.share({ message: code }).catch(() => {})} />
+        </>
+      ) : entering ? (
+        <>
+          <MoveIn current={profile} onDone={onMoved} />
+          <Btn label="Cancel" onPress={() => setEntering(false)} />
+        </>
+      ) : (
+        <>
+          <Btn primary disabled={busy} label={busy ? "Getting your code…" : "This is my old phone: show code"} onPress={show} />
+          <Btn label="This is my new phone: enter code" onPress={() => setEntering(true)} />
+        </>
+      )}
+      {!!err && <Text style={[st.note, { color: C.hot, textAlign: "left" }]}>{err}</Text>}
+    </View>
   );
 }
 
@@ -164,7 +234,7 @@ function Game({ profile, setProfile }) {
   const [drawer, setDrawer] = useState(false);
   const [editReq, setEditReq] = useState(null);     // card id to open in My decks
   const [qpDecks, setQpDecks] = useState(null);     // decks picked for quick play
-  const [qpRun, setQpRun] = useState(null);         // a running quick play session
+  const [qpRun, setQpRun] = useQuickRun();          // a running quick play session
   const [waiting, setWaiting] = useState([]);       // cards piled up (catch-up)
   const [focusOn, setFocusOn] = useState(false);
   useEffect(() => { AsyncStorage.getItem(FOCUS_KEY).then((v) => setFocusOn(v === "1")).catch(() => {}); }, []);
@@ -1443,7 +1513,7 @@ function DeckView({ state, room, me, act, editReq, clearEditReq, onQuick }) {
           </View>
         </ScrollView>
       </Modal>
-      {!!bulk && <BulkAdd mode={bulk} deck={deck} onClose={() => setBulk(null)} onSave={(list) => { setBulk(null); act(async () => { for (const c of list) await S.saveCard(room, me, { ...c, deck: deck.id }); }, "Added " + list.length + " cards to " + deck.name); }} />}
+      {!!bulk && <BulkAdd mode={bulk} deck={deck} onClose={() => setBulk(null)} onSave={(list) => { setBulk(null); act(async () => { for (const c of inPastedOrder(list, cards)) await S.saveCard(room, me, { ...c, deck: deck.id }); }, "Added " + list.length + " cards to " + deck.name); }} />}
       <CardEditor card={edit} onClose={() => setEdit(null)} onSave={({ coveredBy, ...c }) => { setEdit(null); act(() => S.saveCard(room, me, c), "Saved " + c.label); }}
         onDelete={(c) => { setEdit(null); act(() => S.deleteCard(room, c.id), "Deleted " + c.label); }} />
     </>
@@ -1577,6 +1647,7 @@ function MeView({ part, profile, rooms, prefs, setProfile, act, state, openSwitc
         <Text style={st.label}>TIME BLOCKS & FILTERS · EVERY TABLE</Text>
         <FilterList filters={filters} onChange={onFilters} libSt={libSt} meId={profile.me.id} allowNotify />
       </View>
+      <MovePanel profile={profile} onMoved={setProfile} />
       <Btn label={"Leave “" + profile.room + "”"} onPress={onLeave} />
     </>
   );
@@ -2161,6 +2232,35 @@ const QP_PROFILES = [
   ["flip", "Flip through", "Swipe at your own pace.", { auto: false, interval: 0, idle: 0, order: "random" }],
 ];
 const QP_SCORE_KEY = "pac.qpScore.v1";
+const QP_RUN_KEY = "pac.qpRun.v1";
+const QP_RESUME_MS = 30 * 60e3;
+/** The running session. If the app restarts mid-session (Android closed it behind an alarm), it opens where you were. */
+function useQuickRun() {
+  const [run, setRun0] = useState(null);
+  const save = (cfg) => AsyncStorage.setItem(QP_RUN_KEY, JSON.stringify({ cfg, at: Date.now() })).catch(() => {});
+  const setRun = (cfg) => {
+    updatesOnHold = !!cfg;
+    setRun0(cfg);
+    if (cfg) save(cfg);
+    else { AsyncStorage.removeItem(QP_RUN_KEY).catch(() => {}); applyUpdate(); }
+  };
+  useEffect(() => {
+    AsyncStorage.getItem(QP_RUN_KEY).then((v) => {
+      const last = JSON.parse(v || "null");
+      if (!last?.cfg || Date.now() - last.at > QP_RESUME_MS) return;
+      updatesOnHold = true;
+      setRun0((now) => now || { ...last.cfg, fresh: false });
+    }).catch(() => {});
+    return () => { updatesOnHold = false; };
+  }, []);
+  // Leaving the app restarts the clock, so a long session still resumes.
+  useEffect(() => {
+    if (!run) return;
+    const sub = AppState.addEventListener("change", (s) => { if (s !== "active") save(run); });
+    return () => sub.remove();
+  }, [run]);
+  return [run, setRun];
+}
 const qpKey = (deckIds) => "pac.qp." + [...deckIds].sort().join(",");
 const fmtClock = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
 

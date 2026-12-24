@@ -87,6 +87,7 @@ export function subscribeRoom(room, onChange) {
 
 /* ---------- raw docs (for the deck library sync) ---------- */
 export const putDoc = (room, coll, id, data) => upsert(room, coll, id, data);
+export const getDocIn = (room, coll, id) => getDoc(room, coll, id);
 export const delDoc = (room, coll, id) => remove(room, coll, id);
 
 /* ---------- undo ---------- */
