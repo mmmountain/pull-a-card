@@ -87,6 +87,7 @@ export function subscribeRoom(room, onChange) {
 
 /* ---------- raw docs (for the deck library sync) ---------- */
 export const putDoc = (room, coll, id, data) => upsert(room, coll, id, data);
+export const getDocIn = (room, coll, id) => getDoc(room, coll, id);
 export const delDoc = (room, coll, id) => remove(room, coll, id);
 
 /* ---------- undo ---------- */
@@ -543,7 +544,7 @@ export async function addLibraryDeck(room, me, key) {
   const tpl = DECK_LIBRARY.find((d) => d.key === key);
   if (!tpl) throw new Error("That deck isn't in the library.");
   const deckId = me.id + ":" + key;
-  await upsert(room, "decks", deckId, { owner: me.id, name: tpl.name, key, active: true });
+  await upsert(room, "decks", deckId, { owner: me.id, name: tpl.name, key, active: !tpl.paused, ...(tpl.emoji ? { emoji: tpl.emoji } : {}) }); // paused decks are for quick play only
   const existing = new Set((await listColl(room, "cards")).map((c) => c.id));
   for (const c of tpl.cards) {
     const { key: ck, ...data } = c;
